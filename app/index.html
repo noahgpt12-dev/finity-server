@@ -4467,7 +4467,7 @@ function navHidden() { const n = window.FINITY_HOSTED && typeof nganhOf === "fun
   for (const [id, profs] of Object.entries(MOD_OWN)) if (ng && !profs.some(p => ng.ks.includes(p))) hide.add(id); // muc rieng cua 1 nganh: chi hien khi DN co nganh do (khong theo quy tac giao)
   for (const id of S.settings.navOn || []) hide.delete(id); for (const id of S.settings.navOff || []) hide.add(id); return hide; }
 { const rn0 = renderNav; renderNav = function () { const hide = navHidden(), keep = NAV.map(g => g[1]); NAV.forEach(g => { g[1] = g[1].filter(it => !hide.has(it[0]) || it[0] === route()); });
-    try { return rn0(); } finally { NAV.forEach((g, i) => { g[1] = keep[i]; }); } }; }
+    try { rn0(); document.querySelectorAll("#nav > *").forEach((el, i, a) => { if (!el.querySelector("a") && !el.matches("a") && (!a[i + 1] || !a[i + 1].matches("a") && !a[i + 1].querySelector("a"))) el.remove(); }); } finally { NAV.forEach((g, i) => { g[1] = keep[i]; }); } }; }
 const modHasData = id => ({ "cong-trinh": () => S.xd.nt.length + S.xd.ct.length, "van-tai": () => S.vt.ch.length, "luu-tru": () => S.lt.dat.length, "pk-bhyt": () => (S.pk.bhytQt || []).length,
   pk: () => S.pk.visits.length, kho: () => S.products.filter(p => p.managed === "Y").length }[id] || (() => 0))();
 { const pg0 = PAGES["cai-dat"], af0 = pg0.after;
