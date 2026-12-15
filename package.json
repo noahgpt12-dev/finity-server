@@ -3,7 +3,7 @@
   "private": true,
   "engines": { "node": ">=20" },
   "scripts": {
-    "start": "node server/src/migrate.js && (node server/src/worker.js & node server/src/api.js)",
+    "start": "node server/src/migrate.js && (if [ \"$FINITY_TAO_QUAN_TRI\" = \"1\" ]; then node server/src/admin.js tao-dn TTD \"Từ Tâm Đường\"; node server/src/admin.js tao-admin quantri \"Quản trị hệ thống\"; fi; node server/src/worker.js & node server/src/api.js)",
     "admin": "node server/src/admin.js"
   },
   "dependencies": { "pg": "^8.11.0" }
