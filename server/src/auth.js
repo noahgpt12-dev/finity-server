@@ -189,24 +189,38 @@ async function setRole(ctx, username, tenantId, role, ip) {
 
 /** Danh sách DN: quản trị hệ thống thấy mọi DN; người khác chỉ thấy DN mình có vai trò. Kèm vai trò của chính người hỏi. */
 async function listTenants(ctx) {
-  const { rows } = await pool.query(`SELECT t.id, t.name, t.tax_id, m.role FROM tenant t LEFT JOIN membership m ON m.tenant_id = t.id AND m.user_id = $1
+  const { rows } = await pool.query(`SELECT t.id, t.name, t.tax_id, t.kind, m.role FROM tenant t LEFT JOIN membership m ON m.tenant_id = t.id AND m.user_id = $1
     WHERE $2 OR m.role IS NOT NULL ORDER BY t.id`, [ctx.user.id, !!ctx.user.is_admin]);
   return rows;
 }
 /** Tạo DN mới (chỉ quản trị hệ thống). Mã DN: chữ in hoa / số / gạch, 2–20 ký tự – là mã dùng trên máy chủ và trong app. Tạo kèm lịch job nạp 15 phút / khớp 60 phút. */
-async function createTenant(ctx, { id, name, taxId }, ip) {
+const KIND_RE = /^[a-z0-9+][a-z0-9+,-]{1,399}$/; // v0.11.7: nhieu nganh – ma VSIC 2025 + the +yhct / +bhyt, cach nhau dau phay   // mã ngành do app định nghĩa (vd. yhct, bep, san-xuat)
+async function createTenant(ctx, { id, name, taxId, kind }, ip) {
   needAdmin(ctx);
   id = String(id || "").trim().toUpperCase(); name = String(name || "").trim();
   if (!/^[A-Z0-9_-]{2,20}$/.test(id)) throw err(400, "Mã DN chỉ gồm chữ không dấu, số, gạch; 2–20 ký tự (vd. KITCHEN)");
   if (!name) throw err(400, "Cần tên doanh nghiệp");
+  kind = kind ? String(kind).trim() : null; if (kind && !KIND_RE.test(kind)) throw err(400, "Mã ngành không hợp lệ");
   const { audit } = require("./audit");
   return tx(async c => {
-    const r = await c.query(`INSERT INTO tenant (id, name, tax_id) VALUES ($1,$2,$3) ON CONFLICT (id) DO NOTHING RETURNING id`, [id, name, taxId ? String(taxId).trim() : null]);
+    const r = await c.query(`INSERT INTO tenant (id, name, tax_id, kind) VALUES ($1,$2,$3,$4) ON CONFLICT (id) DO NOTHING RETURNING id`, [id, name, taxId ? String(taxId).trim() : null, kind]);
     if (!r.rows[0]) throw err(409, `Mã DN ${id} đã có`);
     await c.query(`INSERT INTO schedule (tenant_id, kind, every_min) VALUES ($1,'ingest',15),($1,'recon',60) ON CONFLICT DO NOTHING`, [id]);
     await event(c, { username: ctx.user.username, userId: ctx.user.id, event: "tenant.create", ip, actor: ctx.actor, detail: { tenant: id, name } });
-    await audit(c, id, ctx.actor, "tenant.create", "tenant", id, { name });
-    return { id, name };
+    await audit(c, id, ctx.actor, "tenant.create", "tenant", id, { name, kind });
+    return { id, name, kind };
   });
 }
-module.exports = { hashPw, verifyPw, pwProblem, tempPw, login, authenticate, can, logout, changePassword, listUsers, createUser, resetPassword, setActive, setRole, listTenants, createTenant, RANK, NEED, IDLE_MS, MAX_MS, MAX_FAIL };
+/** Đổi ngành của DN (chỉ quản trị hệ thống) – app bật / ẩn mục theo ngành. Ghi nhật ký. */
+async function setTenantKind(ctx, id, kind, ip) {
+  needAdmin(ctx);
+  kind = kind ? String(kind).trim() : null; if (kind && !KIND_RE.test(kind)) throw err(400, "Mã ngành không hợp lệ");
+  const { audit } = require("./audit");
+  return tx(async c => {
+    const r = await c.query(`UPDATE tenant SET kind = $2 WHERE id = $1 RETURNING id`, [id, kind]); if (!r.rows[0]) throw err(404, "Không có DN này");
+    await event(c, { username: ctx.user.username, userId: ctx.user.id, event: "tenant.kind", ip, actor: ctx.actor, detail: { tenant: id, kind } });
+    await audit(c, id, ctx.actor, "tenant.kind", "tenant", id, { kind });
+    return { id, kind };
+  });
+}
+module.exports = { hashPw, verifyPw, pwProblem, tempPw, login, authenticate, can, logout, changePassword, listUsers, createUser, resetPassword, setActive, setRole, listTenants, createTenant, setTenantKind, RANK, NEED, IDLE_MS, MAX_MS, MAX_FAIL };

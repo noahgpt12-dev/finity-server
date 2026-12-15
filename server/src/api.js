@@ -78,6 +78,9 @@ async function route(req, res) {
     if (M === "GET") return send(res, 200, await A.listTenants(ctx));
     if (M === "POST") return send(res, 201, await A.createTenant(ctx, await json(req), ip));
   }
+  if (M === "POST" && p[0] === "v1" && p[1] === "tenant-kind" && p[2]) {   // đổi ngành DN [quản trị hệ thống]
+    return send(res, 200, await A.setTenantKind(ctx, decodeURIComponent(p[2]), (await json(req)).kind, ip));
+  }
   if (p[0] === "v1" && p[1] === "tenants" && p[2]) {
     const t = p[2];
     const need = M === "GET" ? "read" : p[3] === "lock" ? "lock" : "write";
