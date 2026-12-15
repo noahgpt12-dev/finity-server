@@ -19,6 +19,8 @@
  *   GET  /v1/tenants/:t/alerts            [xem]
  *   GET  /v1/tenants/:t/recon             [xem]
  *   POST /v1/tenants/:t/sync              [ke-toan]  đồng bộ app ↔ server – xem src/sync.js
+ *   GET  /v1/tenants/:t/book[?meta=1]     [xem]      cả sổ của DN (JSON app) + phiên bản; meta=1 chỉ trả phiên bản
+ *   PUT  /v1/tenants/:t/book {baseVersion, data, force?} [ke-toan] lưu cả sổ; baseVersion ≠ bản hiện tại → 409 (người khác vừa lưu)
  *   POST /v1/tenants/:t/lock {to}         [quan-tri] khóa sổ đến ngày `to` (chỉ tiến, không lùi)
  * CORS: chỉ các nguồn trong CORS_ORIGINS (mặc định: null = app mở bằng file://, http://localhost:8765) */
 const http = require("http");
@@ -113,6 +115,28 @@ async function route(req, res) {
       const b = await json(req);
       return send(res, 200, await tx(c => applySync(c, t, actor, b)));
     }
+    if (p[3] === "book" && M === "GET") {   // ca so cua DN – xem migrations/005_book.sql
+      const meta = u.searchParams.get("meta") === "1";
+      const r = (await pool.query(`SELECT version, ${meta ? "" : "data, "}bytes, updated_by, updated_at FROM book WHERE tenant_id = $1`, [t])).rows[0];
+      return send(res, 200, r || { version: 0, data: null });
+    }
+    if (p[3] === "book" && M === "PUT") {
+      const b = await json(req), base = Number(b.baseVersion);
+      if (!b.data || typeof b.data !== "object" || Array.isArray(b.data)) return send(res, 400, { error: "Thiếu dữ liệu sổ" });
+      if (!Number.isInteger(base) || base < 0) return send(res, 400, { error: "Thiếu baseVersion" });
+      const text = JSON.stringify(b.data), bytes = Buffer.byteLength(text);
+      return send(res, 200, await tx(async c => {
+        const cur = (await c.query(`SELECT version, updated_by, updated_at FROM book WHERE tenant_id = $1 FOR UPDATE`, [t])).rows[0], v = cur ? cur.version : 0;
+        if (base !== v && !b.force) throw Object.assign(bad(409, `Sổ đã được ${cur.updated_by} lưu lúc ${new Date(cur.updated_at).toISOString()} (bản ${v}) – tải bản mới nhất trước khi lưu`), { extra: { version: v, updatedBy: cur.updated_by, updatedAt: cur.updated_at } });
+        const nv = v + 1;
+        await c.query(`INSERT INTO book (tenant_id, version, data, bytes, updated_by, updated_at) VALUES ($1,$2,$3::jsonb,$4,$5,now())
+          ON CONFLICT (tenant_id) DO UPDATE SET version = $2, data = $3::jsonb, bytes = $4, updated_by = $5, updated_at = now()`, [t, nv, text, bytes, actor]);
+        await c.query(`INSERT INTO book_history (tenant_id, version, data, updated_by) VALUES ($1,$2,$3::jsonb,$4)`, [t, nv, text, actor]);
+        await c.query(`DELETE FROM book_history WHERE tenant_id = $1 AND id NOT IN (SELECT id FROM book_history WHERE tenant_id = $1 ORDER BY version DESC LIMIT 20)`, [t]);
+        await audit(c, t, actor, b.force && base !== v ? "book.overwrite" : "book.save", "book", t, { from: v, to: nv, bytes });
+        return { version: nv, bytes };
+      }));
+    }
     if (M === "POST" && p[3] === "lock") {   // khóa sổ: chỉ tiến. Mở lại kỳ đã khóa không làm qua API (cần biên bản, làm trực tiếp trên DB và ghi audit)
       const to = String((await json(req)).to || ""); if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) return send(res, 400, { error: "Ngày khóa sổ dạng YYYY-MM-DD" });
       return send(res, 200, await tx(async c => {
@@ -135,7 +159,7 @@ async function route(req, res) {
 }
 
 const onError = res => e => { const st = e.status || (e.code === "23503" ? 404 : 500); if (st === 500) console.error(e);
-  send(res, st, { error: e.code === "23503" ? "Không có DN này" : st === 500 ? "Lỗi máy chủ – xem log" : String(e.message || e) }); };
+  send(res, st, { error: e.code === "23503" ? "Không có DN này" : st === 500 ? "Lỗi máy chủ – xem log" : String(e.message || e), ...(e.extra || {}) }); };
 
 if (require.main === module) {
   http.createServer((req, res) => route(req, res).catch(onError(res))).listen(PORT, () => console.log(`FINITY job API: http://localhost:${PORT}`));
