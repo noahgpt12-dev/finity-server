@@ -186,4 +186,27 @@ async function setRole(ctx, username, tenantId, role, ip) {
     return { username: u.username, tenant: tenantId, role }; });
 }
 
-module.exports = { hashPw, verifyPw, pwProblem, tempPw, login, authenticate, can, logout, changePassword, listUsers, createUser, resetPassword, setActive, setRole, RANK, NEED, IDLE_MS, MAX_MS, MAX_FAIL };
+
+/** Danh sách DN: quản trị hệ thống thấy mọi DN; người khác chỉ thấy DN mình có vai trò. Kèm vai trò của chính người hỏi. */
+async function listTenants(ctx) {
+  const { rows } = await pool.query(`SELECT t.id, t.name, t.tax_id, m.role FROM tenant t LEFT JOIN membership m ON m.tenant_id = t.id AND m.user_id = $1
+    WHERE $2 OR m.role IS NOT NULL ORDER BY t.id`, [ctx.user.id, !!ctx.user.is_admin]);
+  return rows;
+}
+/** Tạo DN mới (chỉ quản trị hệ thống). Mã DN: chữ in hoa / số / gạch, 2–20 ký tự – là mã dùng trên máy chủ và trong app. Tạo kèm lịch job nạp 15 phút / khớp 60 phút. */
+async function createTenant(ctx, { id, name, taxId }, ip) {
+  needAdmin(ctx);
+  id = String(id || "").trim().toUpperCase(); name = String(name || "").trim();
+  if (!/^[A-Z0-9_-]{2,20}$/.test(id)) throw err(400, "Mã DN chỉ gồm chữ không dấu, số, gạch; 2–20 ký tự (vd. KITCHEN)");
+  if (!name) throw err(400, "Cần tên doanh nghiệp");
+  const { audit } = require("./audit");
+  return tx(async c => {
+    const r = await c.query(`INSERT INTO tenant (id, name, tax_id) VALUES ($1,$2,$3) ON CONFLICT (id) DO NOTHING RETURNING id`, [id, name, taxId ? String(taxId).trim() : null]);
+    if (!r.rows[0]) throw err(409, `Mã DN ${id} đã có`);
+    await c.query(`INSERT INTO schedule (tenant_id, kind, every_min) VALUES ($1,'ingest',15),($1,'recon',60) ON CONFLICT DO NOTHING`, [id]);
+    await event(c, { username: ctx.user.username, userId: ctx.user.id, event: "tenant.create", ip, actor: ctx.actor, detail: { tenant: id, name } });
+    await audit(c, id, ctx.actor, "tenant.create", "tenant", id, { name });
+    return { id, name };
+  });
+}
+module.exports = { hashPw, verifyPw, pwProblem, tempPw, login, authenticate, can, logout, changePassword, listUsers, createUser, resetPassword, setActive, setRole, listTenants, createTenant, RANK, NEED, IDLE_MS, MAX_MS, MAX_FAIL };

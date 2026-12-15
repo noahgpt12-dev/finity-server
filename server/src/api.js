@@ -6,6 +6,9 @@
  *   POST /v1/auth/logout                        hủy phiên hiện tại
  *   POST /v1/auth/password  {oldPassword,newPassword}   bắt buộc khi đang dùng mật khẩu tạm
  *   GET  /v1/me                                 người dùng + vai trò theo DN
+
+ *   GET  /v1/tenants                            DN người dùng có quyền (quản trị hệ thống: mọi DN) kèm vai trò
+ *   POST /v1/tenants        {id,name,taxId}     tạo DN mới [quản trị hệ thống] – kèm lịch job, ghi nhật ký
  *   Quản trị hệ thống (is_admin): GET /v1/users · POST /v1/users {username,name,isAdmin} · POST /v1/users/:u/reset
  *                                 POST /v1/users/:u/active {active} · POST /v1/users/:u/roles {tenant, role|null}
  *   Theo DN [quyền cần]:
@@ -70,6 +73,10 @@ async function route(req, res) {
     if (M === "POST" && p[2] && p[3] === "reset") return send(res, 200, await A.resetPassword(ctx, p[2], ip));
     if (M === "POST" && p[2] && p[3] === "active") return send(res, 200, await A.setActive(ctx, p[2], (await json(req)).active !== false, ip));
     if (M === "POST" && p[2] && p[3] === "roles") { const b = await json(req); return send(res, 200, await A.setRole(ctx, p[2], String(b.tenant || ""), b.role == null || b.role === "" ? null : String(b.role), ip)); }
+  }
+  if (u.pathname === "/v1/tenants") {   // danh sách DN (theo quyền) · tạo DN mới (quản trị hệ thống)
+    if (M === "GET") return send(res, 200, await A.listTenants(ctx));
+    if (M === "POST") return send(res, 201, await A.createTenant(ctx, await json(req), ip));
   }
   if (p[0] === "v1" && p[1] === "tenants" && p[2]) {
     const t = p[2];
