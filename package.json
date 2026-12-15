@@ -1,0 +1,10 @@
+{
+  "name": "finity-server",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server/src/migrate.js && (node server/src/worker.js & node server/src/api.js)",
+    "admin": "node server/src/admin.js"
+  },
+  "dependencies": { "pg": "^8.11.0" }
+}
