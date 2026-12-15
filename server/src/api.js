@@ -26,6 +26,9 @@ const P = require("./policy");
 const { audit } = require("./audit");
 const { applySync } = require("./sync");
 const A = require("./auth");
+const fs = require("fs"), path = require("path");
+// Phát app (1 file HTML) ở địa chỉ gốc khi có file app/index.html cạnh thư mục server (bản đưa lên máy chủ). Không có file → 404.
+const APP_FILE = path.join(__dirname, "..", "..", "app", "index.html");
 
 const PORT = Number(process.env.PORT || 8787), MAX_BODY = 10 * 1024 * 1024;
 const CORS = String(process.env.CORS_ORIGINS || "null,http://localhost:8765").split(",").map(s => s.trim()).filter(Boolean);
@@ -44,6 +47,11 @@ async function route(req, res) {
   const org = String(req.headers.origin || ""); if (org && CORS.includes(org)) { res.setHeader("access-control-allow-origin", org); res.setHeader("vary", "origin"); res.setHeader("access-control-allow-headers", "authorization, content-type, x-file-name, x-source"); res.setHeader("access-control-allow-methods", "GET, POST, OPTIONS"); }
   if (M === "OPTIONS") { res.writeHead(204); return res.end(); }
   if (M === "GET" && u.pathname === "/health") { await pool.query("SELECT 1"); return send(res, 200, { ok: true }); }
+  if (M === "GET" && (u.pathname === "/" || u.pathname === "/index.html")) {
+    if (!fs.existsSync(APP_FILE)) return send(res, 404, { error: "Máy chủ này không phát app" });
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-cache", "x-frame-options": "DENY", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" });
+    return fs.createReadStream(APP_FILE).pipe(res);
+  }
   const ip = ipOf(req);
   if (M === "POST" && u.pathname === "/v1/auth/login") {
     if (loginLimited(ip)) return send(res, 429, { error: "Đăng nhập quá nhiều lần – thử lại sau 10 phút" });
